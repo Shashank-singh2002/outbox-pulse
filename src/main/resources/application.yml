@@ -11,6 +11,22 @@ spring:
     open-in-view: false
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      retries: 3
+
+outbox:
+  topic: ${OUTBOX_KAFKA_TOPIC:orders.events}
+  batch-size: 20
+  poll-interval-ms: 1000
+  max-retries: 5
+  base-backoff-seconds: 2
+  claim-lease-seconds: 30
+  send-timeout-seconds: 5
+  scheduling-enabled: true
+  relay-enabled: true
 
 management:
   endpoints:

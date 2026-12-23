@@ -117,4 +117,42 @@ public class OutboxEventEntity {
     public Instant getCreatedAt() {
         return createdAt;
     }
+
+    /**
+     * Extends {@code nextAttemptAt} as a short-lived lease while a relay instance publishes this event.
+     */
+    public void claimUntil(Instant leaseUntil) {
+        this.nextAttemptAt = leaseUntil;
+    }
+
+    /**
+     * Marks this event as successfully published to Kafka.
+     */
+    public void markPublished(Instant publishedAt) {
+        this.status = OutboxStatus.PUBLISHED;
+        this.publishedAt = publishedAt;
+        this.lastError = null;
+    }
+
+    /**
+     * Records a delivery failure, scheduling exponential backoff or transitioning to {@link OutboxStatus#FAILED}.
+     */
+    public void recordFailure(String errorMessage, Instant now, int maxRetries, long baseBackoffSeconds) {
+        this.retryCount += 1;
+        this.lastError = truncateError(errorMessage);
+        if (this.retryCount >= maxRetries) {
+            this.status = OutboxStatus.FAILED;
+        } else {
+            this.status = OutboxStatus.PENDING;
+            long delaySeconds = baseBackoffSeconds * (1L << Math.min(this.retryCount - 1, 10));
+            this.nextAttemptAt = now.plusSeconds(delaySeconds);
+        }
+    }
+
+    private static String truncateError(String errorMessage) {
+        if (errorMessage == null) {
+            return null;
+        }
+        return errorMessage.length() <= 2000 ? errorMessage : errorMessage.substring(0, 2000);
+    }
 }
