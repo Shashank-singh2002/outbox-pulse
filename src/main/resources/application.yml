@@ -16,9 +16,16 @@ spring:
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
       acks: all
       retries: 3
+    consumer:
+      group-id: ${KAFKA_CONSUMER_GROUP:outbox-pulse-orders}
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
 
 outbox:
   topic: ${OUTBOX_KAFKA_TOPIC:orders.events}
+  dlq-topic: ${OUTBOX_DLQ_TOPIC:orders.events.dlq}
   batch-size: 20
   poll-interval-ms: 1000
   max-retries: 5
@@ -27,6 +34,7 @@ outbox:
   send-timeout-seconds: 5
   scheduling-enabled: true
   relay-enabled: true
+  consumer-enabled: true
 
 management:
   endpoints:
