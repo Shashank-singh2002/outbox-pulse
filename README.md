@@ -1,41 +1,59 @@
 # OutboxPulse — Spring Boot Outbox & Event-Driven Order Service
 
-**OutboxPulse** is a production-style event-driven order service built with **Java 21**, **Spring Boot**, **Hibernate/JPA**, **PostgreSQL**, **Apache Kafka**, and **Testcontainers**. It implements the **Transactional Outbox Pattern** to guarantee reliable, atomic event publishing without dual-write inconsistencies.
+**OutboxPulse** is a production-style event-driven order service built with **Java 21**, **Spring Boot 3.4**, **Hibernate/JPA**, **Flyway**, **PostgreSQL**, **Apache Kafka**, and **Testcontainers**. It implements the **Transactional Outbox Pattern** to guarantee reliable, atomic event publishing without dual-write inconsistencies.
 
-## Architecture Overview
+## Architecture
 
-1. **Atomic Persistence:** Incoming order requests persist both the `Order` and an `OutboxEvent` in the same PostgreSQL transaction.
-2. **Outbox Relay:** A background worker safely polls unpublished outbox rows (`FOR UPDATE SKIP LOCKED`) and publishes them to Kafka.
-3. **Idempotent Consumer & DLQ:** Downstream consumers deduplicate events via a `processed_events` table and route unrecoverable messages to a Dead Letter Topic (DLQ).
+```mermaid
+flowchart LR
+    Client["REST Client"] -->|POST /api/v1/orders| API["OrderController"]
+    API --> Service["OrderService (@Transactional)"]
+    Service -->|Insert| Orders[("PostgreSQL: orders")]
+    Service -->|Insert PENDING| Outbox[("PostgreSQL: outbox_events")]
+    Relay["OutboxRelayService (SKIP LOCKED)"] -->|Poll & Claim| Outbox
+    Relay -->|Publish| Kafka["Kafka: orders.events"]
+    Kafka --> Consumer["OrderEventsConsumer"]
+    Consumer -->|Deduplicate| Processed[("PostgreSQL: processed_events")]
+    Consumer -->|Confirm Order| Orders
+    Consumer -->|Poison Pill / Retries Exhausted| DLQ["Kafka: orders.events.dlq"]
+```
 
 ## Tech Stack
 
 - **Language:** Java 21
-- **Framework:** Spring Boot 3.4 (Web, Data JPA, Actuator, Spring for Apache Kafka)
-- **Database:** PostgreSQL
-- **Messaging:** Apache Kafka
-- **Testing:** JUnit 5, Spring Boot Test, Testcontainers (PostgreSQL & Kafka)
+- **Framework:** Spring Boot 3.4 (Web, Validation, Data JPA, Actuator, Spring for Apache Kafka)
+- **Database & Migrations:** PostgreSQL 16 + Flyway
+- **Messaging:** Apache Kafka (`orders.events` + `orders.events.dlq`)
+- **Testing:** JUnit 5, MockMvc, `@EmbeddedKafka`, Testcontainers (`PostgreSQLContainer`, `KafkaContainer`)
 - **CI/CD:** GitHub Actions
 
-## Project Status
+## API Endpoints
 
-Currently at **Stage 2 (Base Foundation on `main`)**:
-- [x] `AGENTS.md` — Engineering & strict branch/PR workflow rules
-- [x] `PLAN.md` — 8-stage project roadmap
-- [x] Minimal compiling Spring Boot skeleton + smoke test
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/health` | Service health check |
+| `POST` | `/api/v1/orders` | Create order & atomically enqueue `ORDER_CREATED` outbox event |
+| `GET` | `/api/v1/orders/{id}` | Fetch order by UUID |
 
-## Local Build & Smoke Test
+## Local Build & Tests
 
-```bash
-./mvnw test
-```
-
-On Windows PowerShell:
+Run fast unit & embedded-Kafka tests (no Docker required):
 
 ```powershell
 .\mvnw.cmd test
 ```
 
-## Git Workflow
+Run full verification including Testcontainers E2E (`OutboxPulseE2EIT`, requires Docker):
 
-All features are developed on separate branches off `main` (see [AGENTS.md](AGENTS.md) and [PLAN.md](PLAN.md)) and reviewed via Pull Request before merging.
+```powershell
+.\mvnw.cmd verify
+```
+
+## Running & Live Deployment
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for Docker Compose (`docker compose up --build`), executable JAR execution, and Live Project URL deployment on **Render** (`render.yaml`), **Railway**, **Fly.io**, and **Docker Hub**.
+
+## Roadmap & Engineering Rules
+
+- [PLAN.md](PLAN.md) — 8-stage project roadmap
+- [AGENTS.md](AGENTS.md) — Coding conventions, Testcontainers rules, and strict branch/PR workflow
