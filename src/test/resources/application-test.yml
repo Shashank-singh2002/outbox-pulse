@@ -14,3 +14,4 @@ spring:
 outbox:
   scheduling-enabled: false
   relay-enabled: false
+  consumer-enabled: false

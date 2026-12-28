@@ -3,11 +3,12 @@ package com.outboxpulse.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Configuration properties controlling transactional outbox polling and Kafka relay behavior.
+ * Configuration properties controlling transactional outbox polling, Kafka relay, and consumer/DLQ behavior.
  */
 @ConfigurationProperties(prefix = "outbox")
 public record OutboxProperties(
         String topic,
+        String dlqTopic,
         int batchSize,
         long pollIntervalMs,
         int maxRetries,
@@ -15,11 +16,15 @@ public record OutboxProperties(
         long claimLeaseSeconds,
         long sendTimeoutSeconds,
         boolean schedulingEnabled,
-        boolean relayEnabled) {
+        boolean relayEnabled,
+        boolean consumerEnabled) {
 
     public OutboxProperties {
         if (topic == null || topic.isBlank()) {
             topic = "orders.events";
+        }
+        if (dlqTopic == null || dlqTopic.isBlank()) {
+            dlqTopic = "orders.events.dlq";
         }
         if (batchSize <= 0) {
             batchSize = 20;

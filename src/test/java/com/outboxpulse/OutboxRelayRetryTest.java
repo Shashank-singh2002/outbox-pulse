@@ -76,8 +76,7 @@ class OutboxRelayRetryTest {
         assertThat(afterFirstFailure.getLastError()).contains("Kafka broker unavailable");
         assertThat(afterFirstFailure.getNextAttemptAt()).isAfter(now);
 
-        // Simulate time advancing past backoff and retry -> reaches maxRetries=2 -> FAILED
-        var retryProps = new OutboxProperties("orders.events", 10, 1000L, 2, 1L, 0L, 2L, false, true);
+        // Simulate second failure -> reaches maxRetries=2 -> FAILED
         claimService.recordFailure(eventId, "Kafka broker unavailable", Instant.now());
         var afterSecondFailure = outboxEventRepository.findById(eventId).orElseThrow();
         assertThat(afterSecondFailure.getStatus()).isEqualTo(OutboxStatus.FAILED);

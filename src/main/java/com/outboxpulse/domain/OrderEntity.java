@@ -105,4 +105,12 @@ public class OrderEntity {
     public Instant getUpdatedAt() {
         return updatedAt;
     }
+
+    /**
+     * Marks the order as confirmed once its creation event has been processed.
+     */
+    public void markConfirmed(Instant now) {
+        this.status = OrderStatus.CONFIRMED;
+        this.updatedAt = now;
+    }
 }
