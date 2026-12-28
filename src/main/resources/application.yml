@@ -5,7 +5,7 @@ spring:
   application:
     name: outbox-pulse
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/outbox_pulse}
+    url: ${DB_URL:jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:outbox_pulse}}
     username: ${DB_USER:postgres}
     password: ${DB_PASSWORD:postgres}
   jpa:
