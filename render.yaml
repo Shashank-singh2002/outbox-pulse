@@ -1,0 +1,35 @@
+databases:
+  - name: outbox-pulse-db
+    databaseName: outbox_pulse
+    user: outbox_pulse
+    plan: free
+
+services:
+  - type: web
+    name: outbox-pulse
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: DB_URL
+        fromDatabase:
+          name: outbox-pulse-db
+          property: connectionString
+      - key: DB_USER
+        fromDatabase:
+          name: outbox-pulse-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: outbox-pulse-db
+          property: password
+      - key: KAFKA_BOOTSTRAP_SERVERS
+        sync: false
+      - key: OUTBOX_SCHEDULING_ENABLED
+        value: "true"
+      - key: OUTBOX_RELAY_ENABLED
+        value: "true"
+      - key: OUTBOX_CONSUMER_ENABLED
+        value: "true"

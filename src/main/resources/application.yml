@@ -1,3 +1,6 @@
+server:
+  port: ${PORT:8080}
+
 spring:
   application:
     name: outbox-pulse
@@ -32,9 +35,9 @@ outbox:
   base-backoff-seconds: 2
   claim-lease-seconds: 30
   send-timeout-seconds: 5
-  scheduling-enabled: true
-  relay-enabled: true
-  consumer-enabled: true
+  scheduling-enabled: ${OUTBOX_SCHEDULING_ENABLED:true}
+  relay-enabled: ${OUTBOX_RELAY_ENABLED:true}
+  consumer-enabled: ${OUTBOX_CONSUMER_ENABLED:true}
 
 management:
   endpoints:
