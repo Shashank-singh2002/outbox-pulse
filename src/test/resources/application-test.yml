@@ -10,3 +10,7 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
+
+outbox:
+  scheduling-enabled: false
+  relay-enabled: false
