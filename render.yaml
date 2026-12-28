@@ -13,10 +13,18 @@ services:
     envVars:
       - key: PORT
         value: "8080"
-      - key: DB_URL
+      - key: DB_HOST
         fromDatabase:
           name: outbox-pulse-db
-          property: connectionString
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: outbox-pulse-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: outbox-pulse-db
+          property: database
       - key: DB_USER
         fromDatabase:
           name: outbox-pulse-db
