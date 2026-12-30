@@ -5,11 +5,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.outboxpulse.api.dto.CreateOrderRequest;
 import com.outboxpulse.api.dto.OrderResponse;
 import com.outboxpulse.domain.OrderEntity;
+import com.outboxpulse.domain.OrderStatus;
 import com.outboxpulse.domain.OutboxEventEntity;
+import com.outboxpulse.event.OrderCancelledEvent;
 import com.outboxpulse.event.OrderCreatedEvent;
 import com.outboxpulse.repository.OrderRepository;
 import com.outboxpulse.repository.OutboxEventRepository;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +25,7 @@ public class OrderService {
 
     public static final String AGGREGATE_TYPE_ORDER = "ORDER";
     public static final String EVENT_TYPE_ORDER_CREATED = "ORDER_CREATED";
+    public static final String EVENT_TYPE_ORDER_CANCELLED = "ORDER_CANCELLED";
 
     private final OrderRepository orderRepository;
     private final OutboxEventRepository outboxEventRepository;
@@ -86,11 +90,49 @@ public class OrderService {
         return OrderResponse.from(order);
     }
 
-    private String serializeEvent(OrderCreatedEvent event) {
+    /**
+     * Lists up to 50 most recently created orders.
+     */
+    @Transactional(readOnly = true)
+    public List<OrderResponse> listRecentOrders() {
+        return orderRepository.findTop50ByOrderByCreatedAtDesc().stream()
+                .map(OrderResponse::from)
+                .toList();
+    }
+
+    /**
+     * Cancels an order and atomically records an {@code ORDER_CANCELLED} outbox event.
+     */
+    @Transactional
+    public OrderResponse cancelOrder(UUID orderId) {
+        var order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new OrderNotFoundException(orderId));
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            throw new IllegalStateException("Order is already cancelled: " + orderId);
+        }
+
+        var now = Instant.now();
+        order.markCancelled(now);
+
+        var eventId = UUID.randomUUID();
+        var event = new OrderCancelledEvent(eventId, orderId, order.getCustomerId(), now);
+        var outboxEvent = OutboxEventEntity.pending(
+                eventId,
+                AGGREGATE_TYPE_ORDER,
+                orderId.toString(),
+                EVENT_TYPE_ORDER_CANCELLED,
+                serializeEvent(event),
+                now);
+        outboxEventRepository.save(outboxEvent);
+
+        return OrderResponse.from(order);
+    }
+
+    private String serializeEvent(Object event) {
         try {
             return objectMapper.writeValueAsString(event);
         } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Failed to serialize OrderCreatedEvent", ex);
+            throw new IllegalStateException("Failed to serialize domain event", ex);
         }
     }
 }

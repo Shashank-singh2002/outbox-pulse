@@ -149,6 +149,16 @@ public class OutboxEventEntity {
         }
     }
 
+    /**
+     * Resets a {@link OutboxStatus#FAILED} event back to {@link OutboxStatus#PENDING} for manual replay.
+     */
+    public void resetForRetry(Instant now) {
+        this.status = OutboxStatus.PENDING;
+        this.retryCount = 0;
+        this.nextAttemptAt = now;
+        this.lastError = null;
+    }
+
     private static String truncateError(String errorMessage) {
         if (errorMessage == null) {
             return null;
