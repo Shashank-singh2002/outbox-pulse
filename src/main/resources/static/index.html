@@ -129,6 +129,29 @@
     .pill-PENDING, .pill-CREATED { background: rgba(245, 158, 11, 0.15); color: #fcd34d; }
     .pill-PUBLISHED, .pill-CONFIRMED { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; }
     .pill-FAILED, .pill-CANCELLED { background: rgba(239, 68, 68, 0.15); color: #fca5a5; }
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1.25rem;
+    }
+    .stage {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.8rem 0.9rem;
+      transition: all 0.25s ease;
+    }
+    .stage.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.4), 0 0 18px rgba(16, 185, 129, 0.18);
+    }
+    .stage.error {
+      border-color: var(--danger);
+      box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.4), 0 0 18px rgba(239, 68, 68, 0.18);
+    }
+    .stage-title { font-weight: 600; font-size: 0.88rem; }
+    .stage-sub { font-size: 0.76rem; color: var(--muted); margin-top: 0.2rem; }
     pre {
       background: #020617;
       border: 1px solid var(--border);
@@ -158,6 +181,23 @@
         <button class="secondary" type="button" onclick="refreshAll()">Refresh</button>
         <span id="health-badge" class="badge">Checking health...</span>
       </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>Interactive Outbox Pipeline &amp; Chaos Simulator</h2>
+        <div class="actions">
+          <button type="button" onclick="runHappyDemo()">&#9654; Run Live Outbox Demo</button>
+          <button class="danger" type="button" onclick="runFailureDemo()">&#9889; Simulate Broker Failure</button>
+        </div>
+      </div>
+      <div class="pipeline">
+        <div id="stage-1" class="stage"><div class="stage-title">1. Order + Outbox Tx</div><div class="stage-sub">@Transactional PostgreSQL</div></div>
+        <div id="stage-2" class="stage"><div class="stage-title">2. Outbox Queue</div><div class="stage-sub">FOR UPDATE SKIP LOCKED</div></div>
+        <div id="stage-3" class="stage"><div class="stage-title">3. Kafka Relay</div><div class="stage-sub">orders.events + Backoff</div></div>
+        <div id="stage-4" class="stage"><div class="stage-title">4. Idempotent Consumer</div><div class="stage-sub">processed_events + DLQ</div></div>
+      </div>
+      <pre id="sim-output">Click "Run Live Outbox Demo" to watch atomic persistence, relay, and duplicate-skip end-to-end.</pre>
     </div>
 
     <div class="stats-grid">
@@ -392,6 +432,37 @@
       await refreshAll();
     });
 
+    async function runHappyDemo() {
+      const out = document.getElementById("sim-output");
+      out.textContent = "Running end-to-end Outbox simulation...";
+      lightStage("stage-1", "active");
+      const res = await fetch("/api/v1/outbox/simulate/happy-path", { method: "POST" });
+      const data = await res.json();
+      ["stage-1", "stage-2", "stage-3", "stage-4"].forEach((id, i) =>
+        setTimeout(() => lightStage(id, "active"), i * 180));
+      out.textContent = JSON.stringify(data, null, 2);
+      await refreshAll();
+    }
+
+    async function runFailureDemo() {
+      const out = document.getElementById("sim-output");
+      out.textContent = "Simulating Kafka broker failure & retry exhaustion...";
+      lightStage("stage-1", "active");
+      lightStage("stage-3", "error");
+      const res = await fetch("/api/v1/outbox/simulate/failure", { method: "POST" });
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
+      await refreshAll();
+    }
+
+    function lightStage(id, cls) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.remove("active", "error");
+      el.classList.add(cls);
+      setTimeout(() => el.classList.remove(cls), 2500);
+    }
+
     refreshAll();
     setInterval(() => { if (autoRefresh) refreshAll(); }, 5000);
 
@@ -406,6 +477,10 @@
           lines.unshift(`[${d.timestamp}] ${d.type} (${d.aggregateId}) — ${d.message}`);
           if (lines.length > 15) lines.pop();
           feedEl.textContent = lines.join("\n");
+          if (d.type === "ORDER_CREATED") { lightStage("stage-1", "active"); lightStage("stage-2", "active"); }
+          if (d.type === "OUTBOX_PUBLISHED") lightStage("stage-3", "active");
+          if (d.type === "OUTBOX_FAILED") lightStage("stage-3", "error");
+          if (d.type === "EVENT_PROCESSED" || d.type === "DUPLICATE_SKIPPED") lightStage("stage-4", "active");
         } catch {}
       };
       es.addEventListener("connected", (e) => {
