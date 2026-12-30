@@ -113,4 +113,12 @@ public class OrderEntity {
         this.status = OrderStatus.CONFIRMED;
         this.updatedAt = now;
     }
+
+    /**
+     * Marks the order as cancelled.
+     */
+    public void markCancelled(Instant now) {
+        this.status = OrderStatus.CANCELLED;
+        this.updatedAt = now;
+    }
 }

@@ -3,6 +3,7 @@ package com.outboxpulse.consumer;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.outboxpulse.domain.ProcessedEventEntity;
+import com.outboxpulse.event.OutboxActivityEvent;
 import com.outboxpulse.event.OrderCreatedEvent;
 import com.outboxpulse.repository.OrderRepository;
 import com.outboxpulse.repository.ProcessedEventRepository;
@@ -10,6 +11,7 @@ import java.time.Instant;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,14 +27,17 @@ public class OrderEventProcessor {
     private final ProcessedEventRepository processedEventRepository;
     private final OrderRepository orderRepository;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     public OrderEventProcessor(
             ProcessedEventRepository processedEventRepository,
             OrderRepository orderRepository,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            ApplicationEventPublisher eventPublisher) {
         this.processedEventRepository = processedEventRepository;
         this.orderRepository = orderRepository;
         this.objectMapper = objectMapper;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -62,6 +67,12 @@ public class OrderEventProcessor {
 
         orderRepository.findById(event.orderId())
                 .ifPresent(order -> order.markConfirmed(now));
+
+        eventPublisher.publishEvent(new OutboxActivityEvent(
+                now,
+                "EVENT_PROCESSED",
+                event.orderId().toString(),
+                "Confirmed order via idempotent consumer"));
 
         log.info("Processed eventId={} orderId={}", eventId, event.orderId());
         return true;
