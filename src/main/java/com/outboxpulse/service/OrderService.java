@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.outboxpulse.api.dto.CreateOrderRequest;
 import com.outboxpulse.api.dto.OrderResponse;
+import com.outboxpulse.api.dto.OrderTimelineResponse;
+import com.outboxpulse.api.dto.OutboxEventResponse;
 import com.outboxpulse.domain.HttpIdempotencyEntity;
 import com.outboxpulse.domain.OrderEntity;
 import com.outboxpulse.domain.OrderStatus;
@@ -14,6 +16,7 @@ import com.outboxpulse.event.OrderCreatedEvent;
 import com.outboxpulse.repository.HttpIdempotencyRepository;
 import com.outboxpulse.repository.OrderRepository;
 import com.outboxpulse.repository.OutboxEventRepository;
+import com.outboxpulse.repository.ProcessedEventRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -38,6 +41,7 @@ public class OrderService {
     private final OrderRepository orderRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final HttpIdempotencyRepository httpIdempotencyRepository;
+    private final ProcessedEventRepository processedEventRepository;
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher eventPublisher;
 
@@ -45,11 +49,13 @@ public class OrderService {
             OrderRepository orderRepository,
             OutboxEventRepository outboxEventRepository,
             HttpIdempotencyRepository httpIdempotencyRepository,
+            ProcessedEventRepository processedEventRepository,
             ObjectMapper objectMapper,
             ApplicationEventPublisher eventPublisher) {
         this.orderRepository = orderRepository;
         this.outboxEventRepository = outboxEventRepository;
         this.httpIdempotencyRepository = httpIdempotencyRepository;
+        this.processedEventRepository = processedEventRepository;
         this.objectMapper = objectMapper;
         this.eventPublisher = eventPublisher;
     }
@@ -137,6 +143,23 @@ public class OrderService {
         var order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new OrderNotFoundException(orderId));
         return OrderResponse.from(order);
+    }
+
+    /**
+     * Returns the full audit timeline for an order across {@code orders}, {@code outbox_events},
+     * and {@code processed_events}.
+     */
+    @Transactional(readOnly = true)
+    public OrderTimelineResponse getOrderTimeline(UUID orderId) {
+        var order = getOrder(orderId);
+        var aggregateId = orderId.toString();
+        var outboxEvents = outboxEventRepository.findByAggregateIdOrderByCreatedAtAsc(aggregateId).stream()
+                .map(OutboxEventResponse::from)
+                .toList();
+        var processedEvents = processedEventRepository.findByAggregateIdOrderByProcessedAtAsc(aggregateId).stream()
+                .map(OrderTimelineResponse.ProcessedEventSummary::from)
+                .toList();
+        return new OrderTimelineResponse(order, outboxEvents, processedEvents);
     }
 
     /**

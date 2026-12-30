@@ -172,6 +172,9 @@
         <div style="color: var(--muted); font-size: 0.92rem;">
           Spring Boot Transactional Outbox &amp; Event-Driven Order Control Plane
         </div>
+        <div id="arch-strip" class="mono" style="color: var(--muted); font-size: 0.76rem; margin-top: 0.25rem;">
+          Loading runtime topology...
+        </div>
       </div>
       <div class="actions">
         <a class="btn secondary" href="/swagger-ui.html" target="_blank">Swagger UI</a>
@@ -228,6 +231,7 @@
         <div class="actions">
           <button type="submit">Create Order</button>
           <button class="secondary" type="button" onclick="testIdempotentRetry()">Test Duplicate Request (2x)</button>
+          <button class="secondary" type="button" onclick="copyCurl()">Copy cURL</button>
         </div>
       </form>
       <pre id="create-output">Submit the form to test POST /api/v1/orders</pre>
@@ -241,6 +245,7 @@
           <tbody id="orders-body"><tr><td colspan="6" style="color:var(--muted);">Loading...</td></tr></tbody>
         </table>
       </div>
+      <pre id="timeline-inspector">Click "Timeline" on any order to inspect its end-to-end audit trail</pre>
     </div>
 
     <div class="card">
@@ -355,9 +360,20 @@
           <td>${o.productSku} × ${o.quantity}</td>
           <td>${o.totalAmount} ${o.currency}</td>
           <td><span class="pill pill-${o.status}">${o.status}</span></td>
-          <td>${o.status !== 'CANCELLED' ? `<button class="danger" onclick="cancelOrder('${o.id}')">Cancel</button>` : '-'}</td>
+          <td>
+            <button class="secondary" onclick="viewTimeline('${o.id}')">Timeline</button>
+            ${o.status !== 'CANCELLED' ? `<button class="danger" onclick="cancelOrder('${o.id}')">Cancel</button>` : ''}
+          </td>
         </tr>
       `).join("");
+    }
+
+    async function viewTimeline(id) {
+      const out = document.getElementById("timeline-inspector");
+      out.textContent = "Loading audit timeline...";
+      const res = await fetch(`/api/v1/orders/${encodeURIComponent(id)}/timeline`);
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
     }
 
     async function loadOutbox() {
@@ -423,7 +439,28 @@
     }
 
     async function refreshAll() {
-      await Promise.all([loadHealth(), loadStats(), loadOrders(), loadOutbox(), loadDlq()]);
+      await Promise.all([loadHealth(), loadStats(), loadOrders(), loadOutbox(), loadDlq(), loadArchitecture()]);
+    }
+
+    async function loadArchitecture() {
+      try {
+        const res = await fetch("/api/v1/system/architecture");
+        const a = await res.json();
+        document.getElementById("arch-strip").textContent =
+          `Java ${a.javaVersion} | Spring Boot ${a.springBootVersion} | Topic: ${a.kafkaTopic} | DLQ: ${a.dlqTopic} | Relay: ${a.relayEnabled ? 'ON' : 'SIM'}`;
+      } catch {}
+    }
+
+    async function copyCurl() {
+      const payload = JSON.stringify(buildOrderPayload());
+      const key = document.getElementById("idempotencyKey").value.trim() || "demo-idem-1";
+      const cmd = `curl -X POST ${window.location.origin}/api/v1/orders -H "Content-Type: application/json" -H "Idempotency-Key: ${key}" -d '${payload}'`;
+      try {
+        await navigator.clipboard.writeText(cmd);
+        document.getElementById("create-output").textContent = "Copied cURL to clipboard:\n\n" + cmd;
+      } catch {
+        document.getElementById("create-output").textContent = cmd;
+      }
     }
 
     function buildOrderPayload() {
