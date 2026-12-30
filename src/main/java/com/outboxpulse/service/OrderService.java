@@ -4,14 +4,20 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.outboxpulse.api.dto.CreateOrderRequest;
 import com.outboxpulse.api.dto.OrderResponse;
+import com.outboxpulse.domain.HttpIdempotencyEntity;
 import com.outboxpulse.domain.OrderEntity;
 import com.outboxpulse.domain.OrderStatus;
 import com.outboxpulse.domain.OutboxEventEntity;
 import com.outboxpulse.event.OrderCancelledEvent;
 import com.outboxpulse.event.OrderCreatedEvent;
+import com.outboxpulse.repository.HttpIdempotencyRepository;
 import com.outboxpulse.repository.OrderRepository;
 import com.outboxpulse.repository.OutboxEventRepository;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -29,14 +35,17 @@ public class OrderService {
 
     private final OrderRepository orderRepository;
     private final OutboxEventRepository outboxEventRepository;
+    private final HttpIdempotencyRepository httpIdempotencyRepository;
     private final ObjectMapper objectMapper;
 
     public OrderService(
             OrderRepository orderRepository,
             OutboxEventRepository outboxEventRepository,
+            HttpIdempotencyRepository httpIdempotencyRepository,
             ObjectMapper objectMapper) {
         this.orderRepository = orderRepository;
         this.outboxEventRepository = outboxEventRepository;
+        this.httpIdempotencyRepository = httpIdempotencyRepository;
         this.objectMapper = objectMapper;
     }
 
@@ -45,6 +54,30 @@ public class OrderService {
      */
     @Transactional
     public OrderResponse createOrder(CreateOrderRequest request) {
+        return createOrder(request, null);
+    }
+
+    /**
+     * Persists the new order and its {@code ORDER_CREATED} outbox event atomically,
+     * honoring an optional HTTP {@code Idempotency-Key}.
+     */
+    @Transactional
+    public OrderResponse createOrder(CreateOrderRequest request, String idempotencyKey) {
+        String normalizedKey = idempotencyKey == null || idempotencyKey.isBlank() ? null : idempotencyKey.trim();
+        String requestHash = normalizedKey != null ? hashRequest(request) : null;
+
+        if (normalizedKey != null) {
+            var existing = httpIdempotencyRepository.findById(normalizedKey);
+            if (existing.isPresent()) {
+                var record = existing.get();
+                if (!record.getRequestHash().equals(requestHash)) {
+                    throw new IllegalStateException(
+                            "Idempotency-Key already used with a different request payload: " + normalizedKey);
+                }
+                return getOrder(record.getOrderId());
+            }
+        }
+
         var now = Instant.now();
         var orderId = UUID.randomUUID();
         var eventId = UUID.randomUUID();
@@ -76,6 +109,11 @@ public class OrderService {
                 serializeEvent(event),
                 now);
         outboxEventRepository.save(outboxEvent);
+
+        if (normalizedKey != null) {
+            httpIdempotencyRepository.save(
+                    HttpIdempotencyEntity.of(normalizedKey, requestHash, orderId, now));
+        }
 
         return OrderResponse.from(order);
     }
@@ -133,6 +171,22 @@ public class OrderService {
             return objectMapper.writeValueAsString(event);
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to serialize domain event", ex);
+        }
+    }
+
+    private static String hashRequest(CreateOrderRequest request) {
+        var canonical = String.join("|",
+                request.customerId(),
+                request.productSku(),
+                String.valueOf(request.quantity()),
+                request.totalAmount().stripTrailingZeros().toPlainString(),
+                request.currency());
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(canonical.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
         }
     }
 }

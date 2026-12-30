@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OutboxPulse — Event-Driven Order &amp; Outbox Dashboard</title>
+  <title>OutboxPulse — Event-Driven Order &amp; Outbox Control Plane</title>
   <style>
     :root {
       color-scheme: dark;
@@ -14,7 +14,6 @@
       --muted: #9ca3af;
       --accent: #10b981;
       --accent-hover: #059669;
-      --warn: #f59e0b;
       --danger: #ef4444;
     }
     * { box-sizing: border-box; }
@@ -26,7 +25,7 @@
       line-height: 1.5;
       padding: 2rem 1rem;
     }
-    .container { max-width: 980px; margin: 0 auto; }
+    .container { max-width: 1040px; margin: 0 auto; }
     .header {
       display: flex;
       justify-content: space-between;
@@ -36,6 +35,7 @@
       margin-bottom: 1.5rem;
     }
     h1 { margin: 0; font-size: 1.75rem; }
+    .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
     .badge {
       padding: 0.35rem 0.75rem;
       border-radius: 999px;
@@ -70,6 +70,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
       gap: 0.75rem;
       margin-bottom: 0.75rem;
     }
@@ -89,7 +90,8 @@
       background: #0f172a;
       color: var(--text);
     }
-    button {
+    button, a.btn {
+      display: inline-block;
       background: var(--accent);
       color: #042f2e;
       font-weight: 600;
@@ -97,12 +99,14 @@
       border-radius: 8px;
       padding: 0.5rem 0.9rem;
       cursor: pointer;
+      text-decoration: none;
+      font-size: 0.85rem;
     }
-    button:hover { background: var(--accent-hover); }
-    button.secondary {
+    button:hover, a.btn:hover { background: var(--accent-hover); }
+    button.secondary, a.btn.secondary {
       background: #1f2937;
       color: var(--text);
-      padding: 0.35rem 0.65rem;
+      padding: 0.4rem 0.75rem;
       font-size: 0.8rem;
     }
     button.danger {
@@ -143,10 +147,14 @@
       <div>
         <h1>OutboxPulse</h1>
         <div style="color: var(--muted); font-size: 0.92rem;">
-          Spring Boot Transactional Outbox &amp; Event-Driven Order Service
+          Spring Boot Transactional Outbox &amp; Event-Driven Order Control Plane
         </div>
       </div>
-      <div style="display: flex; gap: 0.6rem; align-items: center;">
+      <div class="actions">
+        <a class="btn secondary" href="/swagger-ui.html" target="_blank">Swagger UI</a>
+        <a class="btn secondary" href="/api/v1/outbox/export">Export Audit JSON</a>
+        <button class="secondary" type="button" onclick="pulseRelay()">Pulse Relay</button>
+        <button class="secondary" type="button" id="auto-btn" onclick="toggleAutoRefresh()">Auto: ON</button>
         <button class="secondary" type="button" onclick="refreshAll()">Refresh</button>
         <span id="health-badge" class="badge">Checking health...</span>
       </div>
@@ -161,7 +169,10 @@
     </div>
 
     <div class="card">
-      <div class="card-header"><h2>Create Order (Atomic PostgreSQL + Outbox Write)</h2></div>
+      <div class="card-header">
+        <h2>Create Order (Atomic PostgreSQL + Outbox + HTTP Idempotency)</h2>
+        <button class="secondary" type="button" onclick="generateIdempotencyKey()">Generate Idempotency Key</button>
+      </div>
       <form id="order-form">
         <div class="grid">
           <div><label for="customerId">Customer ID</label><input id="customerId" value="cust-101" required /></div>
@@ -169,8 +180,12 @@
           <div><label for="quantity">Quantity</label><input id="quantity" type="number" min="1" value="1" required /></div>
           <div><label for="totalAmount">Total Amount</label><input id="totalAmount" type="number" step="0.01" min="0.01" value="1299.99" required /></div>
           <div><label for="currency">Currency</label><input id="currency" value="USD" maxlength="3" required /></div>
+          <div><label for="idempotencyKey">Idempotency-Key (Optional)</label><input id="idempotencyKey" placeholder="e.g. req-uuid" /></div>
         </div>
-        <button type="submit">Create Order</button>
+        <div class="actions">
+          <button type="submit">Create Order</button>
+          <button class="secondary" type="button" onclick="testIdempotentRetry()">Test Duplicate Request (2x)</button>
+        </div>
       </form>
       <pre id="create-output">Submit the form to test POST /api/v1/orders</pre>
     </div>
@@ -201,10 +216,20 @@
           <tbody id="outbox-body"><tr><td colspan="6" style="color:var(--muted);">Loading...</td></tr></tbody>
         </table>
       </div>
+      <pre id="payload-inspector">Click "Inspect" on any outbox event to view its JSON payload</pre>
     </div>
   </div>
 
   <script>
+    let autoRefresh = true;
+    let outboxCache = [];
+
+    function generateIdempotencyKey() {
+      const key = crypto.randomUUID ? crypto.randomUUID() : `idem-${Date.now()}`;
+      document.getElementById("idempotencyKey").value = key;
+      return key;
+    }
+
     async function loadHealth() {
       try {
         const res = await fetch("/api/v1/health");
@@ -251,22 +276,39 @@
       const filter = document.getElementById("status-filter").value;
       const url = filter ? `/api/v1/outbox?status=${filter}` : "/api/v1/outbox";
       const res = await fetch(url);
-      const events = await res.json();
+      outboxCache = await res.json();
       const body = document.getElementById("outbox-body");
-      if (!events.length) {
+      if (!outboxCache.length) {
         body.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No outbox events.</td></tr>';
         return;
       }
-      body.innerHTML = events.map((e) => `
+      body.innerHTML = outboxCache.map((e, idx) => `
         <tr>
           <td class="mono">${e.id.slice(0, 8)}...</td>
           <td class="mono">${e.aggregateId.slice(0, 8)}...</td>
           <td>${e.eventType}</td>
           <td><span class="pill pill-${e.status}">${e.status}</span></td>
           <td>${e.retryCount}</td>
-          <td>${e.status === 'FAILED' ? `<button class="secondary" onclick="retryOutbox('${e.id}')">Retry</button>` : '-'}</td>
+          <td>
+            <button class="secondary" onclick="inspectEvent(${idx})">Inspect</button>
+            ${e.status === 'FAILED' ? `<button class="secondary" onclick="retryOutbox('${e.id}')">Retry</button>` : ''}
+          </td>
         </tr>
       `).join("");
+    }
+
+    function inspectEvent(idx) {
+      const e = outboxCache[idx];
+      if (!e) return;
+      let parsedPayload = e.payload;
+      try { parsedPayload = JSON.parse(e.payload); } catch {}
+      document.getElementById("payload-inspector").textContent = JSON.stringify({
+        id: e.id,
+        eventType: e.eventType,
+        status: e.status,
+        lastError: e.lastError,
+        payload: parsedPayload
+      }, null, 2);
     }
 
     async function cancelOrder(id) {
@@ -279,32 +321,71 @@
       await refreshAll();
     }
 
+    async function pulseRelay() {
+      const res = await fetch("/api/v1/outbox/pulse", { method: "POST" });
+      const data = await res.json();
+      document.getElementById("payload-inspector").textContent =
+        `Relay pulse result: ${JSON.stringify(data, null, 2)}`;
+      await refreshAll();
+    }
+
+    function toggleAutoRefresh() {
+      autoRefresh = !autoRefresh;
+      document.getElementById("auto-btn").textContent = `Auto: ${autoRefresh ? 'ON' : 'OFF'}`;
+    }
+
     async function refreshAll() {
       await Promise.all([loadHealth(), loadStats(), loadOrders(), loadOutbox()]);
     }
 
-    document.getElementById("order-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const out = document.getElementById("create-output");
-      out.textContent = "Sending...";
-      const payload = {
+    function buildOrderPayload() {
+      return {
         customerId: document.getElementById("customerId").value,
         productSku: document.getElementById("productSku").value,
         quantity: Number(document.getElementById("quantity").value),
         totalAmount: Number(document.getElementById("totalAmount").value),
         currency: document.getElementById("currency").value.toUpperCase()
       };
+    }
+
+    async function sendOrder(key) {
+      const headers = { "Content-Type": "application/json" };
+      if (key) headers["Idempotency-Key"] = key;
       const res = await fetch("/api/v1/orders", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
+        headers,
+        body: JSON.stringify(buildOrderPayload())
       });
-      const data = await res.json();
+      return res.json();
+    }
+
+    async function testIdempotentRetry() {
+      const key = document.getElementById("idempotencyKey").value.trim() || generateIdempotencyKey();
+      const out = document.getElementById("create-output");
+      out.textContent = "Sending two identical requests with Idempotency-Key: " + key + "...";
+      const first = await sendOrder(key);
+      const second = await sendOrder(key);
+      out.textContent = JSON.stringify({
+        idempotencyKey: key,
+        sameOrderReturned: first.id === second.id,
+        firstResponse: first,
+        secondResponse: second
+      }, null, 2);
+      await refreshAll();
+    }
+
+    document.getElementById("order-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const out = document.getElementById("create-output");
+      out.textContent = "Sending...";
+      const key = document.getElementById("idempotencyKey").value.trim();
+      const data = await sendOrder(key);
       out.textContent = JSON.stringify(data, null, 2);
       await refreshAll();
     });
 
     refreshAll();
+    setInterval(() => { if (autoRefresh) refreshAll(); }, 5000);
   </script>
 </body>
 </html>
