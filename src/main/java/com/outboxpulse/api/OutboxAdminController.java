@@ -2,11 +2,14 @@ package com.outboxpulse.api;
 
 import com.outboxpulse.api.dto.OutboxEventResponse;
 import com.outboxpulse.api.dto.OutboxStatsResponse;
+import com.outboxpulse.domain.DeadLetterStatus;
 import com.outboxpulse.domain.OutboxStatus;
 import com.outboxpulse.relay.OutboxRelayService;
+import com.outboxpulse.repository.DeadLetterEventRepository;
 import com.outboxpulse.repository.OrderRepository;
 import com.outboxpulse.repository.OutboxEventRepository;
 import com.outboxpulse.repository.ProcessedEventRepository;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -34,16 +37,19 @@ public class OutboxAdminController {
     private final OutboxEventRepository outboxEventRepository;
     private final OrderRepository orderRepository;
     private final ProcessedEventRepository processedEventRepository;
+    private final DeadLetterEventRepository deadLetterEventRepository;
     private final Optional<OutboxRelayService> outboxRelayService;
 
     public OutboxAdminController(
             OutboxEventRepository outboxEventRepository,
             OrderRepository orderRepository,
             ProcessedEventRepository processedEventRepository,
+            DeadLetterEventRepository deadLetterEventRepository,
             Optional<OutboxRelayService> outboxRelayService) {
         this.outboxEventRepository = outboxEventRepository;
         this.orderRepository = orderRepository;
         this.processedEventRepository = processedEventRepository;
+        this.deadLetterEventRepository = deadLetterEventRepository;
         this.outboxRelayService = outboxRelayService;
     }
 
@@ -60,12 +66,21 @@ public class OutboxAdminController {
     @GetMapping("/stats")
     @Transactional(readOnly = true)
     public ResponseEntity<OutboxStatsResponse> getStats() {
+        double avgLatencyMs = outboxEventRepository.findTop50ByStatusOrderByCreatedAtDesc(OutboxStatus.PUBLISHED)
+                .stream()
+                .filter(e -> e.getPublishedAt() != null && e.getCreatedAt() != null)
+                .mapToLong(e -> Math.max(0L, Duration.between(e.getCreatedAt(), e.getPublishedAt()).toMillis()))
+                .average()
+                .orElse(0.0);
+
         return ResponseEntity.ok(new OutboxStatsResponse(
                 orderRepository.count(),
                 outboxEventRepository.countByStatus(OutboxStatus.PENDING),
                 outboxEventRepository.countByStatus(OutboxStatus.PUBLISHED),
                 outboxEventRepository.countByStatus(OutboxStatus.FAILED),
-                processedEventRepository.count()));
+                processedEventRepository.count(),
+                deadLetterEventRepository.countByStatus(DeadLetterStatus.QUARANTINED),
+                Math.round(avgLatencyMs * 100.0) / 100.0));
     }
 
     @PostMapping("/{id}/retry")
