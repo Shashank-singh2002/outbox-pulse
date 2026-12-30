@@ -8,6 +8,7 @@ import com.outboxpulse.domain.HttpIdempotencyEntity;
 import com.outboxpulse.domain.OrderEntity;
 import com.outboxpulse.domain.OrderStatus;
 import com.outboxpulse.domain.OutboxEventEntity;
+import com.outboxpulse.event.OutboxActivityEvent;
 import com.outboxpulse.event.OrderCancelledEvent;
 import com.outboxpulse.event.OrderCreatedEvent;
 import com.outboxpulse.repository.HttpIdempotencyRepository;
@@ -20,6 +21,7 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,16 +39,19 @@ public class OrderService {
     private final OutboxEventRepository outboxEventRepository;
     private final HttpIdempotencyRepository httpIdempotencyRepository;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     public OrderService(
             OrderRepository orderRepository,
             OutboxEventRepository outboxEventRepository,
             HttpIdempotencyRepository httpIdempotencyRepository,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            ApplicationEventPublisher eventPublisher) {
         this.orderRepository = orderRepository;
         this.outboxEventRepository = outboxEventRepository;
         this.httpIdempotencyRepository = httpIdempotencyRepository;
         this.objectMapper = objectMapper;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -115,6 +120,12 @@ public class OrderService {
                     HttpIdempotencyEntity.of(normalizedKey, requestHash, orderId, now));
         }
 
+        eventPublisher.publishEvent(new OutboxActivityEvent(
+                now,
+                EVENT_TYPE_ORDER_CREATED,
+                orderId.toString(),
+                "Created order for " + order.getCustomerId() + " (" + order.getProductSku() + ")"));
+
         return OrderResponse.from(order);
     }
 
@@ -162,6 +173,12 @@ public class OrderService {
                 serializeEvent(event),
                 now);
         outboxEventRepository.save(outboxEvent);
+
+        eventPublisher.publishEvent(new OutboxActivityEvent(
+                now,
+                EVENT_TYPE_ORDER_CANCELLED,
+                orderId.toString(),
+                "Cancelled order for " + order.getCustomerId()));
 
         return OrderResponse.from(order);
     }

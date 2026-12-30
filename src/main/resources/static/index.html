@@ -218,6 +218,14 @@
       </div>
       <pre id="payload-inspector">Click "Inspect" on any outbox event to view its JSON payload</pre>
     </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>Real-Time Activity Stream (SSE)</h2>
+        <span id="stream-status" class="mono" style="color:var(--muted);">Connecting...</span>
+      </div>
+      <pre id="sse-feed">Waiting for live events...</pre>
+    </div>
   </div>
 
   <script>
@@ -386,6 +394,34 @@
 
     refreshAll();
     setInterval(() => { if (autoRefresh) refreshAll(); }, 5000);
+
+    (function connectStream() {
+      const statusEl = document.getElementById("stream-status");
+      const feedEl = document.getElementById("sse-feed");
+      const lines = [];
+      const es = new EventSource("/api/v1/outbox/stream");
+      const pushLine = (evt) => {
+        try {
+          const d = JSON.parse(evt.data);
+          lines.unshift(`[${d.timestamp}] ${d.type} (${d.aggregateId}) — ${d.message}`);
+          if (lines.length > 15) lines.pop();
+          feedEl.textContent = lines.join("\n");
+        } catch {}
+      };
+      es.addEventListener("connected", (e) => {
+        statusEl.textContent = "Live (SSE)";
+        statusEl.style.color = "#6ee7b7";
+        pushLine(e);
+      });
+      es.addEventListener("activity", (e) => {
+        pushLine(e);
+        refreshAll();
+      });
+      es.onerror = () => {
+        statusEl.textContent = "Reconnecting...";
+        statusEl.style.color = "#fcd34d";
+      };
+    })();
   </script>
 </body>
 </html>
