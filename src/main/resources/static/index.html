@@ -241,6 +241,7 @@
           <tbody id="orders-body"><tr><td colspan="6" style="color:var(--muted);">Loading...</td></tr></tbody>
         </table>
       </div>
+      <pre id="timeline-inspector">Click "Timeline" on any order to inspect its end-to-end audit trail</pre>
     </div>
 
     <div class="card">
@@ -355,9 +356,20 @@
           <td>${o.productSku} × ${o.quantity}</td>
           <td>${o.totalAmount} ${o.currency}</td>
           <td><span class="pill pill-${o.status}">${o.status}</span></td>
-          <td>${o.status !== 'CANCELLED' ? `<button class="danger" onclick="cancelOrder('${o.id}')">Cancel</button>` : '-'}</td>
+          <td>
+            <button class="secondary" onclick="viewTimeline('${o.id}')">Timeline</button>
+            ${o.status !== 'CANCELLED' ? `<button class="danger" onclick="cancelOrder('${o.id}')">Cancel</button>` : ''}
+          </td>
         </tr>
       `).join("");
+    }
+
+    async function viewTimeline(id) {
+      const out = document.getElementById("timeline-inspector");
+      out.textContent = "Loading audit timeline...";
+      const res = await fetch(`/api/v1/orders/${encodeURIComponent(id)}/timeline`);
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
     }
 
     async function loadOutbox() {
