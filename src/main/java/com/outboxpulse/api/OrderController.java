@@ -2,6 +2,7 @@ package com.outboxpulse.api;
 
 import com.outboxpulse.api.dto.CreateOrderRequest;
 import com.outboxpulse.api.dto.OrderResponse;
+import com.outboxpulse.api.dto.OrderTimelineResponse;
 import com.outboxpulse.service.OrderService;
 import jakarta.validation.Valid;
 import java.net.URI;
@@ -12,6 +13,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -34,8 +36,10 @@ public class OrderController {
     }
 
     @PostMapping
-    public ResponseEntity<OrderResponse> createOrder(@Valid @RequestBody CreateOrderRequest request) {
-        var created = orderService.createOrder(request);
+    public ResponseEntity<OrderResponse> createOrder(
+            @Valid @RequestBody CreateOrderRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        var created = orderService.createOrder(request, idempotencyKey);
         return ResponseEntity
                 .created(URI.create("/api/v1/orders/" + created.id()))
                 .body(created);
@@ -44,6 +48,11 @@ public class OrderController {
     @GetMapping("/{id}")
     public ResponseEntity<OrderResponse> getOrder(@PathVariable UUID id) {
         return ResponseEntity.ok(orderService.getOrder(id));
+    }
+
+    @GetMapping("/{id}/timeline")
+    public ResponseEntity<OrderTimelineResponse> getOrderTimeline(@PathVariable UUID id) {
+        return ResponseEntity.ok(orderService.getOrderTimeline(id));
     }
 
     @PostMapping("/{id}/cancel")
