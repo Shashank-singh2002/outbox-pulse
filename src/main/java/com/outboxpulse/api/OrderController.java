@@ -2,6 +2,7 @@ package com.outboxpulse.api;
 
 import com.outboxpulse.api.dto.CreateOrderRequest;
 import com.outboxpulse.api.dto.OrderResponse;
+import com.outboxpulse.api.dto.OrderTimelineResponse;
 import com.outboxpulse.service.OrderService;
 import jakarta.validation.Valid;
 import java.net.URI;
@@ -47,6 +48,11 @@ public class OrderController {
     @GetMapping("/{id}")
     public ResponseEntity<OrderResponse> getOrder(@PathVariable UUID id) {
         return ResponseEntity.ok(orderService.getOrder(id));
+    }
+
+    @GetMapping("/{id}/timeline")
+    public ResponseEntity<OrderTimelineResponse> getOrderTimeline(@PathVariable UUID id) {
+        return ResponseEntity.ok(orderService.getOrderTimeline(id));
     }
 
     @PostMapping("/{id}/cancel")

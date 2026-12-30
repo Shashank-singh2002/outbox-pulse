@@ -4,15 +4,19 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.outboxpulse.api.dto.CreateOrderRequest;
 import com.outboxpulse.api.dto.OrderResponse;
+import com.outboxpulse.api.dto.OrderTimelineResponse;
+import com.outboxpulse.api.dto.OutboxEventResponse;
 import com.outboxpulse.domain.HttpIdempotencyEntity;
 import com.outboxpulse.domain.OrderEntity;
 import com.outboxpulse.domain.OrderStatus;
 import com.outboxpulse.domain.OutboxEventEntity;
+import com.outboxpulse.event.OutboxActivityEvent;
 import com.outboxpulse.event.OrderCancelledEvent;
 import com.outboxpulse.event.OrderCreatedEvent;
 import com.outboxpulse.repository.HttpIdempotencyRepository;
 import com.outboxpulse.repository.OrderRepository;
 import com.outboxpulse.repository.OutboxEventRepository;
+import com.outboxpulse.repository.ProcessedEventRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -20,6 +24,7 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,17 +41,23 @@ public class OrderService {
     private final OrderRepository orderRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final HttpIdempotencyRepository httpIdempotencyRepository;
+    private final ProcessedEventRepository processedEventRepository;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     public OrderService(
             OrderRepository orderRepository,
             OutboxEventRepository outboxEventRepository,
             HttpIdempotencyRepository httpIdempotencyRepository,
-            ObjectMapper objectMapper) {
+            ProcessedEventRepository processedEventRepository,
+            ObjectMapper objectMapper,
+            ApplicationEventPublisher eventPublisher) {
         this.orderRepository = orderRepository;
         this.outboxEventRepository = outboxEventRepository;
         this.httpIdempotencyRepository = httpIdempotencyRepository;
+        this.processedEventRepository = processedEventRepository;
         this.objectMapper = objectMapper;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -115,6 +126,12 @@ public class OrderService {
                     HttpIdempotencyEntity.of(normalizedKey, requestHash, orderId, now));
         }
 
+        eventPublisher.publishEvent(new OutboxActivityEvent(
+                now,
+                EVENT_TYPE_ORDER_CREATED,
+                orderId.toString(),
+                "Created order for " + order.getCustomerId() + " (" + order.getProductSku() + ")"));
+
         return OrderResponse.from(order);
     }
 
@@ -126,6 +143,23 @@ public class OrderService {
         var order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new OrderNotFoundException(orderId));
         return OrderResponse.from(order);
+    }
+
+    /**
+     * Returns the full audit timeline for an order across {@code orders}, {@code outbox_events},
+     * and {@code processed_events}.
+     */
+    @Transactional(readOnly = true)
+    public OrderTimelineResponse getOrderTimeline(UUID orderId) {
+        var order = getOrder(orderId);
+        var aggregateId = orderId.toString();
+        var outboxEvents = outboxEventRepository.findByAggregateIdOrderByCreatedAtAsc(aggregateId).stream()
+                .map(OutboxEventResponse::from)
+                .toList();
+        var processedEvents = processedEventRepository.findByAggregateIdOrderByProcessedAtAsc(aggregateId).stream()
+                .map(OrderTimelineResponse.ProcessedEventSummary::from)
+                .toList();
+        return new OrderTimelineResponse(order, outboxEvents, processedEvents);
     }
 
     /**
@@ -162,6 +196,12 @@ public class OrderService {
                 serializeEvent(event),
                 now);
         outboxEventRepository.save(outboxEvent);
+
+        eventPublisher.publishEvent(new OutboxActivityEvent(
+                now,
+                EVENT_TYPE_ORDER_CANCELLED,
+                orderId.toString(),
+                "Cancelled order for " + order.getCustomerId()));
 
         return OrderResponse.from(order);
     }

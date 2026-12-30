@@ -127,8 +127,31 @@
       font-weight: 600;
     }
     .pill-PENDING, .pill-CREATED { background: rgba(245, 158, 11, 0.15); color: #fcd34d; }
-    .pill-PUBLISHED, .pill-CONFIRMED { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; }
-    .pill-FAILED, .pill-CANCELLED { background: rgba(239, 68, 68, 0.15); color: #fca5a5; }
+    .pill-PUBLISHED, .pill-CONFIRMED, .pill-REQUEUED { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; }
+    .pill-FAILED, .pill-CANCELLED, .pill-QUARANTINED { background: rgba(239, 68, 68, 0.15); color: #fca5a5; }
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1.25rem;
+    }
+    .stage {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.8rem 0.9rem;
+      transition: all 0.25s ease;
+    }
+    .stage.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.4), 0 0 18px rgba(16, 185, 129, 0.18);
+    }
+    .stage.error {
+      border-color: var(--danger);
+      box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.4), 0 0 18px rgba(239, 68, 68, 0.18);
+    }
+    .stage-title { font-weight: 600; font-size: 0.88rem; }
+    .stage-sub { font-size: 0.76rem; color: var(--muted); margin-top: 0.2rem; }
     pre {
       background: #020617;
       border: 1px solid var(--border);
@@ -149,6 +172,9 @@
         <div style="color: var(--muted); font-size: 0.92rem;">
           Spring Boot Transactional Outbox &amp; Event-Driven Order Control Plane
         </div>
+        <div id="arch-strip" class="mono" style="color: var(--muted); font-size: 0.76rem; margin-top: 0.25rem;">
+          Loading runtime topology...
+        </div>
       </div>
       <div class="actions">
         <a class="btn secondary" href="/swagger-ui.html" target="_blank">Swagger UI</a>
@@ -160,12 +186,32 @@
       </div>
     </div>
 
+    <div class="card">
+      <div class="card-header">
+        <h2>Interactive Outbox Pipeline &amp; Chaos Simulator</h2>
+        <div class="actions">
+          <button type="button" onclick="runHappyDemo()">&#9654; Run Live Outbox Demo</button>
+          <button class="danger" type="button" onclick="runFailureDemo()">&#9889; Simulate Broker Failure</button>
+          <button class="danger" type="button" onclick="runDlqDemo()">&#9763; Simulate Poison Pill &rarr; DLQ</button>
+        </div>
+      </div>
+      <div class="pipeline">
+        <div id="stage-1" class="stage"><div class="stage-title">1. Order + Outbox Tx</div><div class="stage-sub">@Transactional PostgreSQL</div></div>
+        <div id="stage-2" class="stage"><div class="stage-title">2. Outbox Queue</div><div class="stage-sub">FOR UPDATE SKIP LOCKED</div></div>
+        <div id="stage-3" class="stage"><div class="stage-title">3. Kafka Relay</div><div class="stage-sub">orders.events + Backoff</div></div>
+        <div id="stage-4" class="stage"><div class="stage-title">4. Idempotent Consumer</div><div class="stage-sub">processed_events + DLQ</div></div>
+      </div>
+      <pre id="sim-output">Click "Run Live Outbox Demo" to watch atomic persistence, relay, and duplicate-skip end-to-end.</pre>
+    </div>
+
     <div class="stats-grid">
       <div class="stat-card"><div class="stat-label">Total Orders</div><div class="stat-value" id="stat-orders">-</div></div>
       <div class="stat-card"><div class="stat-label">Outbox Pending</div><div class="stat-value" id="stat-pending">-</div></div>
       <div class="stat-card"><div class="stat-label">Outbox Published</div><div class="stat-value" id="stat-published">-</div></div>
       <div class="stat-card"><div class="stat-label">Outbox Failed</div><div class="stat-value" id="stat-failed">-</div></div>
       <div class="stat-card"><div class="stat-label">Processed Events</div><div class="stat-value" id="stat-processed">-</div></div>
+      <div class="stat-card"><div class="stat-label">DLQ Quarantined</div><div class="stat-value" id="stat-dlq">-</div></div>
+      <div class="stat-card"><div class="stat-label">Avg Relay Latency</div><div class="stat-value" id="stat-latency">-</div></div>
     </div>
 
     <div class="card">
@@ -185,6 +231,7 @@
         <div class="actions">
           <button type="submit">Create Order</button>
           <button class="secondary" type="button" onclick="testIdempotentRetry()">Test Duplicate Request (2x)</button>
+          <button class="secondary" type="button" onclick="copyCurl()">Copy cURL</button>
         </div>
       </form>
       <pre id="create-output">Submit the form to test POST /api/v1/orders</pre>
@@ -198,6 +245,7 @@
           <tbody id="orders-body"><tr><td colspan="6" style="color:var(--muted);">Loading...</td></tr></tbody>
         </table>
       </div>
+      <pre id="timeline-inspector">Click "Timeline" on any order to inspect its end-to-end audit trail</pre>
     </div>
 
     <div class="card">
@@ -217,6 +265,24 @@
         </table>
       </div>
       <pre id="payload-inspector">Click "Inspect" on any outbox event to view its JSON payload</pre>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2>Dead-Letter Queue (DLQ) Workbench</h2></div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>DLQ ID</th><th>Topic</th><th>Aggregate ID</th><th>Reason</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody id="dlq-body"><tr><td colspan="6" style="color:var(--muted);">Loading...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2>Real-Time Activity Stream (SSE)</h2>
+        <span id="stream-status" class="mono" style="color:var(--muted);">Connecting...</span>
+      </div>
+      <pre id="sse-feed">Waiting for live events...</pre>
     </div>
   </div>
 
@@ -250,6 +316,33 @@
       document.getElementById("stat-published").textContent = s.publishedEvents;
       document.getElementById("stat-failed").textContent = s.failedEvents;
       document.getElementById("stat-processed").textContent = s.processedEvents;
+      document.getElementById("stat-dlq").textContent = s.quarantinedDlqEvents ?? 0;
+      document.getElementById("stat-latency").textContent = `${s.avgRelayLatencyMs ?? 0} ms`;
+    }
+
+    async function loadDlq() {
+      const res = await fetch("/api/v1/dlq");
+      const items = await res.json();
+      const body = document.getElementById("dlq-body");
+      if (!items.length) {
+        body.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No quarantined DLQ messages.</td></tr>';
+        return;
+      }
+      body.innerHTML = items.map((d) => `
+        <tr>
+          <td class="mono">${d.id.slice(0, 8)}...</td>
+          <td class="mono">${d.topic}</td>
+          <td class="mono">${(d.aggregateId || '-').slice(0, 8)}...</td>
+          <td>${d.errorReason || '-'}</td>
+          <td><span class="pill pill-${d.status}">${d.status}</span></td>
+          <td>${d.status === 'QUARANTINED' ? `<button class="secondary" onclick="requeueDlq('${d.id}')">Requeue</button>` : '-'}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function requeueDlq(id) {
+      await fetch(`/api/v1/dlq/${encodeURIComponent(id)}/requeue`, { method: "POST" });
+      await refreshAll();
     }
 
     async function loadOrders() {
@@ -267,9 +360,20 @@
           <td>${o.productSku} × ${o.quantity}</td>
           <td>${o.totalAmount} ${o.currency}</td>
           <td><span class="pill pill-${o.status}">${o.status}</span></td>
-          <td>${o.status !== 'CANCELLED' ? `<button class="danger" onclick="cancelOrder('${o.id}')">Cancel</button>` : '-'}</td>
+          <td>
+            <button class="secondary" onclick="viewTimeline('${o.id}')">Timeline</button>
+            ${o.status !== 'CANCELLED' ? `<button class="danger" onclick="cancelOrder('${o.id}')">Cancel</button>` : ''}
+          </td>
         </tr>
       `).join("");
+    }
+
+    async function viewTimeline(id) {
+      const out = document.getElementById("timeline-inspector");
+      out.textContent = "Loading audit timeline...";
+      const res = await fetch(`/api/v1/orders/${encodeURIComponent(id)}/timeline`);
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
     }
 
     async function loadOutbox() {
@@ -335,7 +439,28 @@
     }
 
     async function refreshAll() {
-      await Promise.all([loadHealth(), loadStats(), loadOrders(), loadOutbox()]);
+      await Promise.all([loadHealth(), loadStats(), loadOrders(), loadOutbox(), loadDlq(), loadArchitecture()]);
+    }
+
+    async function loadArchitecture() {
+      try {
+        const res = await fetch("/api/v1/system/architecture");
+        const a = await res.json();
+        document.getElementById("arch-strip").textContent =
+          `Java ${a.javaVersion} | Spring Boot ${a.springBootVersion} | Topic: ${a.kafkaTopic} | DLQ: ${a.dlqTopic} | Relay: ${a.relayEnabled ? 'ON' : 'SIM'}`;
+      } catch {}
+    }
+
+    async function copyCurl() {
+      const payload = JSON.stringify(buildOrderPayload());
+      const key = document.getElementById("idempotencyKey").value.trim() || "demo-idem-1";
+      const cmd = `curl -X POST ${window.location.origin}/api/v1/orders -H "Content-Type: application/json" -H "Idempotency-Key: ${key}" -d '${payload}'`;
+      try {
+        await navigator.clipboard.writeText(cmd);
+        document.getElementById("create-output").textContent = "Copied cURL to clipboard:\n\n" + cmd;
+      } catch {
+        document.getElementById("create-output").textContent = cmd;
+      }
     }
 
     function buildOrderPayload() {
@@ -384,8 +509,81 @@
       await refreshAll();
     });
 
+    async function runHappyDemo() {
+      const out = document.getElementById("sim-output");
+      out.textContent = "Running end-to-end Outbox simulation...";
+      lightStage("stage-1", "active");
+      const res = await fetch("/api/v1/outbox/simulate/happy-path", { method: "POST" });
+      const data = await res.json();
+      ["stage-1", "stage-2", "stage-3", "stage-4"].forEach((id, i) =>
+        setTimeout(() => lightStage(id, "active"), i * 180));
+      out.textContent = JSON.stringify(data, null, 2);
+      await refreshAll();
+    }
+
+    async function runFailureDemo() {
+      const out = document.getElementById("sim-output");
+      out.textContent = "Simulating Kafka broker failure & retry exhaustion...";
+      lightStage("stage-1", "active");
+      lightStage("stage-3", "error");
+      const res = await fetch("/api/v1/outbox/simulate/failure", { method: "POST" });
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
+      await refreshAll();
+    }
+
+    async function runDlqDemo() {
+      const out = document.getElementById("sim-output");
+      out.textContent = "Simulating poison-pill message routed to DLQ...";
+      lightStage("stage-4", "error");
+      const res = await fetch("/api/v1/outbox/simulate/dlq", { method: "POST" });
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
+      await refreshAll();
+    }
+
+    function lightStage(id, cls) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.remove("active", "error");
+      el.classList.add(cls);
+      setTimeout(() => el.classList.remove(cls), 2500);
+    }
+
     refreshAll();
     setInterval(() => { if (autoRefresh) refreshAll(); }, 5000);
+
+    (function connectStream() {
+      const statusEl = document.getElementById("stream-status");
+      const feedEl = document.getElementById("sse-feed");
+      const lines = [];
+      const es = new EventSource("/api/v1/outbox/stream");
+      const pushLine = (evt) => {
+        try {
+          const d = JSON.parse(evt.data);
+          lines.unshift(`[${d.timestamp}] ${d.type} (${d.aggregateId}) — ${d.message}`);
+          if (lines.length > 15) lines.pop();
+          feedEl.textContent = lines.join("\n");
+          if (d.type === "ORDER_CREATED") { lightStage("stage-1", "active"); lightStage("stage-2", "active"); }
+          if (d.type === "OUTBOX_PUBLISHED") lightStage("stage-3", "active");
+          if (d.type === "OUTBOX_FAILED") lightStage("stage-3", "error");
+          if (d.type === "EVENT_PROCESSED" || d.type === "DUPLICATE_SKIPPED") lightStage("stage-4", "active");
+        } catch {}
+      };
+      es.addEventListener("connected", (e) => {
+        statusEl.textContent = "Live (SSE)";
+        statusEl.style.color = "#6ee7b7";
+        pushLine(e);
+      });
+      es.addEventListener("activity", (e) => {
+        pushLine(e);
+        refreshAll();
+      });
+      es.onerror = () => {
+        statusEl.textContent = "Reconnecting...";
+        statusEl.style.color = "#fcd34d";
+      };
+    })();
   </script>
 </body>
 </html>
