@@ -127,8 +127,8 @@
       font-weight: 600;
     }
     .pill-PENDING, .pill-CREATED { background: rgba(245, 158, 11, 0.15); color: #fcd34d; }
-    .pill-PUBLISHED, .pill-CONFIRMED { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; }
-    .pill-FAILED, .pill-CANCELLED { background: rgba(239, 68, 68, 0.15); color: #fca5a5; }
+    .pill-PUBLISHED, .pill-CONFIRMED, .pill-REQUEUED { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; }
+    .pill-FAILED, .pill-CANCELLED, .pill-QUARANTINED { background: rgba(239, 68, 68, 0.15); color: #fca5a5; }
     .pipeline {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -172,6 +172,9 @@
         <div style="color: var(--muted); font-size: 0.92rem;">
           Spring Boot Transactional Outbox &amp; Event-Driven Order Control Plane
         </div>
+        <div id="arch-strip" class="mono" style="color: var(--muted); font-size: 0.76rem; margin-top: 0.25rem;">
+          Loading runtime topology...
+        </div>
       </div>
       <div class="actions">
         <a class="btn secondary" href="/swagger-ui.html" target="_blank">Swagger UI</a>
@@ -189,6 +192,7 @@
         <div class="actions">
           <button type="button" onclick="runHappyDemo()">&#9654; Run Live Outbox Demo</button>
           <button class="danger" type="button" onclick="runFailureDemo()">&#9889; Simulate Broker Failure</button>
+          <button class="danger" type="button" onclick="runDlqDemo()">&#9763; Simulate Poison Pill &rarr; DLQ</button>
         </div>
       </div>
       <div class="pipeline">
@@ -206,6 +210,8 @@
       <div class="stat-card"><div class="stat-label">Outbox Published</div><div class="stat-value" id="stat-published">-</div></div>
       <div class="stat-card"><div class="stat-label">Outbox Failed</div><div class="stat-value" id="stat-failed">-</div></div>
       <div class="stat-card"><div class="stat-label">Processed Events</div><div class="stat-value" id="stat-processed">-</div></div>
+      <div class="stat-card"><div class="stat-label">DLQ Quarantined</div><div class="stat-value" id="stat-dlq">-</div></div>
+      <div class="stat-card"><div class="stat-label">Avg Relay Latency</div><div class="stat-value" id="stat-latency">-</div></div>
     </div>
 
     <div class="card">
@@ -225,6 +231,7 @@
         <div class="actions">
           <button type="submit">Create Order</button>
           <button class="secondary" type="button" onclick="testIdempotentRetry()">Test Duplicate Request (2x)</button>
+          <button class="secondary" type="button" onclick="copyCurl()">Copy cURL</button>
         </div>
       </form>
       <pre id="create-output">Submit the form to test POST /api/v1/orders</pre>
@@ -238,6 +245,7 @@
           <tbody id="orders-body"><tr><td colspan="6" style="color:var(--muted);">Loading...</td></tr></tbody>
         </table>
       </div>
+      <pre id="timeline-inspector">Click "Timeline" on any order to inspect its end-to-end audit trail</pre>
     </div>
 
     <div class="card">
@@ -257,6 +265,16 @@
         </table>
       </div>
       <pre id="payload-inspector">Click "Inspect" on any outbox event to view its JSON payload</pre>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2>Dead-Letter Queue (DLQ) Workbench</h2></div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>DLQ ID</th><th>Topic</th><th>Aggregate ID</th><th>Reason</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody id="dlq-body"><tr><td colspan="6" style="color:var(--muted);">Loading...</td></tr></tbody>
+        </table>
+      </div>
     </div>
 
     <div class="card">
@@ -298,6 +316,33 @@
       document.getElementById("stat-published").textContent = s.publishedEvents;
       document.getElementById("stat-failed").textContent = s.failedEvents;
       document.getElementById("stat-processed").textContent = s.processedEvents;
+      document.getElementById("stat-dlq").textContent = s.quarantinedDlqEvents ?? 0;
+      document.getElementById("stat-latency").textContent = `${s.avgRelayLatencyMs ?? 0} ms`;
+    }
+
+    async function loadDlq() {
+      const res = await fetch("/api/v1/dlq");
+      const items = await res.json();
+      const body = document.getElementById("dlq-body");
+      if (!items.length) {
+        body.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No quarantined DLQ messages.</td></tr>';
+        return;
+      }
+      body.innerHTML = items.map((d) => `
+        <tr>
+          <td class="mono">${d.id.slice(0, 8)}...</td>
+          <td class="mono">${d.topic}</td>
+          <td class="mono">${(d.aggregateId || '-').slice(0, 8)}...</td>
+          <td>${d.errorReason || '-'}</td>
+          <td><span class="pill pill-${d.status}">${d.status}</span></td>
+          <td>${d.status === 'QUARANTINED' ? `<button class="secondary" onclick="requeueDlq('${d.id}')">Requeue</button>` : '-'}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function requeueDlq(id) {
+      await fetch(`/api/v1/dlq/${encodeURIComponent(id)}/requeue`, { method: "POST" });
+      await refreshAll();
     }
 
     async function loadOrders() {
@@ -315,9 +360,20 @@
           <td>${o.productSku} × ${o.quantity}</td>
           <td>${o.totalAmount} ${o.currency}</td>
           <td><span class="pill pill-${o.status}">${o.status}</span></td>
-          <td>${o.status !== 'CANCELLED' ? `<button class="danger" onclick="cancelOrder('${o.id}')">Cancel</button>` : '-'}</td>
+          <td>
+            <button class="secondary" onclick="viewTimeline('${o.id}')">Timeline</button>
+            ${o.status !== 'CANCELLED' ? `<button class="danger" onclick="cancelOrder('${o.id}')">Cancel</button>` : ''}
+          </td>
         </tr>
       `).join("");
+    }
+
+    async function viewTimeline(id) {
+      const out = document.getElementById("timeline-inspector");
+      out.textContent = "Loading audit timeline...";
+      const res = await fetch(`/api/v1/orders/${encodeURIComponent(id)}/timeline`);
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
     }
 
     async function loadOutbox() {
@@ -383,7 +439,28 @@
     }
 
     async function refreshAll() {
-      await Promise.all([loadHealth(), loadStats(), loadOrders(), loadOutbox()]);
+      await Promise.all([loadHealth(), loadStats(), loadOrders(), loadOutbox(), loadDlq(), loadArchitecture()]);
+    }
+
+    async function loadArchitecture() {
+      try {
+        const res = await fetch("/api/v1/system/architecture");
+        const a = await res.json();
+        document.getElementById("arch-strip").textContent =
+          `Java ${a.javaVersion} | Spring Boot ${a.springBootVersion} | Topic: ${a.kafkaTopic} | DLQ: ${a.dlqTopic} | Relay: ${a.relayEnabled ? 'ON' : 'SIM'}`;
+      } catch {}
+    }
+
+    async function copyCurl() {
+      const payload = JSON.stringify(buildOrderPayload());
+      const key = document.getElementById("idempotencyKey").value.trim() || "demo-idem-1";
+      const cmd = `curl -X POST ${window.location.origin}/api/v1/orders -H "Content-Type: application/json" -H "Idempotency-Key: ${key}" -d '${payload}'`;
+      try {
+        await navigator.clipboard.writeText(cmd);
+        document.getElementById("create-output").textContent = "Copied cURL to clipboard:\n\n" + cmd;
+      } catch {
+        document.getElementById("create-output").textContent = cmd;
+      }
     }
 
     function buildOrderPayload() {
@@ -450,6 +527,16 @@
       lightStage("stage-1", "active");
       lightStage("stage-3", "error");
       const res = await fetch("/api/v1/outbox/simulate/failure", { method: "POST" });
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
+      await refreshAll();
+    }
+
+    async function runDlqDemo() {
+      const out = document.getElementById("sim-output");
+      out.textContent = "Simulating poison-pill message routed to DLQ...";
+      lightStage("stage-4", "error");
+      const res = await fetch("/api/v1/outbox/simulate/dlq", { method: "POST" });
       const data = await res.json();
       out.textContent = JSON.stringify(data, null, 2);
       await refreshAll();

@@ -1,11 +1,14 @@
 package com.outboxpulse.api;
 
 import com.outboxpulse.api.dto.CreateOrderRequest;
+import com.outboxpulse.api.dto.DeadLetterEventResponse;
 import com.outboxpulse.config.OutboxProperties;
 import com.outboxpulse.consumer.OrderEventProcessor;
+import com.outboxpulse.domain.DeadLetterEventEntity;
 import com.outboxpulse.domain.OrderStatus;
 import com.outboxpulse.domain.OutboxStatus;
 import com.outboxpulse.event.OutboxActivityEvent;
+import com.outboxpulse.repository.DeadLetterEventRepository;
 import com.outboxpulse.repository.OrderRepository;
 import com.outboxpulse.repository.OutboxEventRepository;
 import com.outboxpulse.service.OrderService;
@@ -32,6 +35,7 @@ public class OutboxSimulationController {
     private final OrderEventProcessor orderEventProcessor;
     private final OutboxEventRepository outboxEventRepository;
     private final OrderRepository orderRepository;
+    private final DeadLetterEventRepository deadLetterEventRepository;
     private final OutboxProperties properties;
     private final ApplicationEventPublisher eventPublisher;
 
@@ -40,12 +44,14 @@ public class OutboxSimulationController {
             OrderEventProcessor orderEventProcessor,
             OutboxEventRepository outboxEventRepository,
             OrderRepository orderRepository,
+            DeadLetterEventRepository deadLetterEventRepository,
             OutboxProperties properties,
             ApplicationEventPublisher eventPublisher) {
         this.orderService = orderService;
         this.orderEventProcessor = orderEventProcessor;
         this.outboxEventRepository = outboxEventRepository;
         this.orderRepository = orderRepository;
+        this.deadLetterEventRepository = deadLetterEventRepository;
         this.properties = properties;
         this.eventPublisher = eventPublisher;
     }
@@ -155,6 +161,36 @@ public class OutboxSimulationController {
                         "1. Persisted Order + OutboxEvent (PENDING) atomically",
                         "2. Simulated " + properties.maxRetries() + " consecutive Kafka delivery failures",
                         "3. Event transitioned to FAILED — click Retry in the Outbox Queue to replay")));
+    }
+
+    /**
+     * Simulates a poison-pill message landing in the Dead-Letter Queue ({@code dead_letter_events}).
+     */
+    @PostMapping("/dlq")
+    @Transactional
+    public ResponseEntity<DeadLetterEventResponse> simulatePoisonPillToDlq() {
+        var now = Instant.now();
+        var dlqId = UUID.randomUUID();
+        var orderId = UUID.randomUUID().toString();
+        var eventId = UUID.randomUUID().toString();
+
+        var dlqEntity = DeadLetterEventEntity.quarantined(
+                dlqId,
+                eventId,
+                properties.dlqTopic(),
+                orderId,
+                "{\"eventId\":\"" + eventId + "\",\"orderId\":\"" + orderId + "\",\"corruptPayload\":true}",
+                "JsonParseException: Unexpected character in poison-pill payload",
+                now);
+        deadLetterEventRepository.save(dlqEntity);
+
+        eventPublisher.publishEvent(new OutboxActivityEvent(
+                now,
+                "DLQ_RECEIVED",
+                orderId,
+                "Poison-pill message quarantined in " + properties.dlqTopic()));
+
+        return ResponseEntity.ok(DeadLetterEventResponse.from(dlqEntity));
     }
 
     public record SimulationResult(
